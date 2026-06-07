@@ -1,6 +1,8 @@
 # 🤖 Autonomous Football-Kicking Bipedal Robot
 
-![System Architecture](docs/The_Python_Brain.png) A real-time, vision-guided bipedal striker engineered to synchronize high-level OpenCV target tracking with low-level ESP32 kinematics execution. 
+![Robot Hardware](docs/robot_front.jpg)
+
+A real-time, vision-guided bipedal striker engineered to synchronize high-level OpenCV target tracking with low-level ESP32 kinematics execution.
 
 ## 🎯 Engineering Objectives & Overview
 Designing a functional bipedal striker requires maintaining dynamic stability during high-torque, ballistic movements. This project moves away from hardcoded blind animations and open-loop trajectories, implementing a dynamic **"Sense-Think-Act"** pipeline to achieve precise vision-kinematics synchronization.
