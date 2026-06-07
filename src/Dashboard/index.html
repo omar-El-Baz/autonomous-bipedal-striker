@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bipedal Robot Dashboard</title>
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <style>
+        body { font-family: system-ui, sans-serif; background: #f4f4f5; padding: 20px; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 20px; margin-bottom: 20px; }
+        .card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        h2 { margin-top: 0; font-size: 1.2rem; color: #333; border-bottom: 2px solid #f4f4f5; padding-bottom: 10px; }
+        .value { font-size: 2rem; font-weight: bold; color: #2563eb; }
+        .state-badge { display: inline-block; padding: 8px 16px; border-radius: 999px; font-weight: bold; color: white; background: #6b7280; }
+        
+        /* Control Panel Styles */
+        .control-group { margin-bottom: 15px; }
+        label { display: block; font-weight: bold; margin-bottom: 5px; color: #555; }
+        input[type="range"] { width: 100%; cursor: pointer; }
+        button { background: #2563eb; color: white; border: none; padding: 10px 15px; font-size: 1rem; border-radius: 6px; cursor: pointer; width: 100%; font-weight: bold; transition: background 0.2s;}
+        button:hover { background: #1d4ed8; }
+    </style>
+</head>
+<body>
+
+    <h1>Robot Telemetry & Control</h1>
+    
+    <div class="grid">
+        <div class="card">
+            <h2>System State</h2>
+            <div id="state-display" class="state-badge">WAITING...</div>
+        </div>
+        <div class="card">
+            <h2>Ball Target (X, Z)</h2>
+            <div class="value">
+                <span id="x-display">0.0</span>, <span id="z-display">0.0</span>
+            </div>
+        </div>
+        <div class="card">
+            <h2>Kinematics (θ1, θ2)</h2>
+            <div class="value">
+                <span id="t1-display">0.0</span>°, <span id="t2-display">0.0</span>°
+            </div>
+        </div>
+    </div>
+
+    <div class="grid">
+        <div class="card">
+            <h2>Manual IK Override</h2>
+            <div class="control-group">
+                <label for="targetX">Target X (Forward/Back): <span id="x-val">0</span></label>
+                <input type="range" id="targetX" min="-10" max="10" step="0.5" value="0" oninput="document.getElementById('x-val').innerText = this.value">
+            </div>
+            <div class="control-group">
+                <label for="targetZ">Target Z (Height): <span id="z-val">10.2</span></label>
+                <input type="range" id="targetZ" min="5" max="11" step="0.1" value="10.2" oninput="document.getElementById('z-val').innerText = this.value">
+            </div>
+            <button onclick="sendCommand()">Send Command</button>
+        </div>
+
+        <div class="card">
+            <h2>Live Leg Visualizer</h2>
+            <canvas id="legCanvas" width="250" height="250" style="background: #f8fafc; border-radius: 4px; border: 1px solid #e2e8f0; display: block; margin: auto;"></canvas>
+        </div>
+    </div>
+
+    <script>
+        // --- 1. Configuration ---
+        const brokerUrl = 'wss://74fbfe3379c8413b9aa65a569c161732.s1.eu.hivemq.cloud:8884/mqtt';
+        
+        const options = {
+            clientId: 'web_dashboard_' + Math.random().toString(16).substring(2, 8),
+            username: 'bipedal_bot', 
+            password: 'Mqtt_pass1', 
+        };
+
+        const client = mqtt.connect(brokerUrl, options);
+
+        // --- 2. Kinematics Visualizer ---
+        const canvas = document.getElementById('legCanvas');
+        const ctx = canvas.getContext('2d');
+
+        function drawLeg(theta1_deg, theta2_deg) {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // True scaling based on physical C++ hardware lengths (multiplied by a visual scale factor)
+            const visualScale = 12; 
+            const L1 = 5.0 * visualScale; 
+            const L2 = 5.7 * visualScale;
+
+            const startX = canvas.width / 2;
+            const startY = 60; // Shifted slightly down to accommodate longer leg
+
+            const t1 = theta1_deg * (Math.PI / 180);
+            const t2 = theta2_deg * (Math.PI / 180);
+
+            const kneeX = startX + L1 * Math.cos(t1);
+            const kneeY = startY + L1 * Math.sin(t1);
+            
+            const footX = kneeX + L2 * Math.cos(t1 + t2);
+            const footY = kneeY + L2 * Math.sin(t1 + t2);
+
+            // Draw Thigh
+            ctx.beginPath();
+            ctx.moveTo(startX, startY);
+            ctx.lineTo(kneeX, kneeY);
+            ctx.lineWidth = 8;
+            ctx.lineCap = "round";
+            ctx.strokeStyle = '#3b82f6'; 
+            ctx.stroke();
+
+            // Draw Shin
+            ctx.beginPath();
+            ctx.moveTo(kneeX, kneeY);
+            ctx.lineTo(footX, footY);
+            ctx.strokeStyle = '#ef4444'; 
+            ctx.stroke();
+
+            // Draw Joints
+            ctx.fillStyle = '#334155';
+            [[startX, startY], [kneeX, kneeY], [footX, footY]].forEach(([jx, jy]) => {
+                ctx.beginPath();
+                ctx.arc(jx, jy, 6, 0, Math.PI * 2);
+                ctx.fill();
+            });
+        }
+
+        // --- 3. Connection & Subscription ---
+        client.on('connect', () => {
+            console.log('Connected to HiveMQ Cloud!');
+            client.subscribe('robot/telemetry');
+        });
+
+        client.on('message', (topic, message) => {
+            const payload = JSON.parse(message.toString());
+            
+            // Updating DOM with correct Z axis
+            document.getElementById('x-display').innerText = payload.ball_x;
+            document.getElementById('z-display').innerText = payload.ball_z || payload.ball_y; // Fallback
+            document.getElementById('t1-display').innerText = payload.theta1;
+            document.getElementById('t2-display').innerText = payload.theta2;
+            
+            const stateElement = document.getElementById('state-display');
+            stateElement.innerText = payload.state;
+            
+            if (payload.state === "SEARCHING") stateElement.style.background = "#eab308"; 
+            else if (payload.state === "IK_SOLVING") stateElement.style.background = "#3b82f6"; 
+            else if (payload.state === "KICKING") stateElement.style.background = "#ef4444"; 
+
+            drawLeg(payload.theta1, payload.theta2);
+        });
+
+        // --- 4. Two-Way Communication (Publish Command) ---
+        function sendCommand() {
+            const targetX = parseFloat(document.getElementById('targetX').value);
+            const targetZ = parseFloat(document.getElementById('targetZ').value);
+
+            const commandPayload = JSON.stringify({
+                command: "MANUAL_IK",
+                target_x: targetX,
+                target_z: targetZ
+            });
+
+            client.publish('robot/command', commandPayload);
+            console.log("Published Command:", commandPayload);
+        }
+    </script>
+</body>
+</html>
